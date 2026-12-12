@@ -1,0 +1,32 @@
+{
+ "source": "ДСА України, «Список справ призначених до розгляду», data.gov.ua (CC-BY 4.0)",
+ "source_modified": "2026-12-12T04:00:31.022049",
+ "generated": "2026-12-12T04:12:13+00:00",
+ "fields": [
+  "date",
+  "case",
+  "court_name",
+  "court_room",
+  "judges",
+  "case_involved",
+  "case_description"
+ ],
+ "rows_total": 546089,
+ "rows_kept": 442416,
+ "shards": 6181,
+ "parties_cases": 2514665,
+ "status_rows": 1554138,
+ "names_cases": 2514665,
+ "names_words": 369021,
+ "names_keys": 3193724,
+ "names_generated": "2026-12-12T04:15:26+00:00",
+ "docs_years": [
+  "2024",
+  "2025",
+  "2026"
+ ],
+ "docs_generated": "2026-12-12T04:20:29+00:00",
+ "erb_rows": 10668568,
+ "erb_people": 9810705,
+ "erb_generated": "2026-12-12T04:26:18+00:00"
+}
