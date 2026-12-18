@@ -97,6 +97,9 @@ def main():
         with open(p, "w", encoding="utf-8") as fh:
             json.dump(rows, fh, ensure_ascii=False, separators=(",", ":"))
         sizes[key] = os.path.getsize(p)
+    # перелік файлів — для карти сайту (cloudflare/site-worker.js)
+    with open(os.path.join(out, "s", "index.json"), "w", encoding="utf-8") as fh:
+        json.dump(sorted(shards), fh, separators=(",", ":"))
 
     os.makedirs(os.path.join(out, "p"), exist_ok=True)
     for key, cases in parties.items():
