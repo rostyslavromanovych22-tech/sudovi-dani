@@ -8,6 +8,9 @@ on:
   schedule:
     # три спроби: GitHub пропускає частину запусків за розкладом; повторний запуск за ту саму добу одразу завершується
     - cron: '37 1,5,9 * * *'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/practice.yml', 'split_urls.py', 'split_practice.py']
   workflow_dispatch:
     inputs:
       limit:
