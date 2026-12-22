@@ -12,6 +12,8 @@
 
 Правила розбору слів і статей мають збігатися з src/practice.ts (перевірка: scripts/practice-parity.py).
 
+Гілка practice — поточний рік; practice-2025, practice-2024… — такі самі бази за минулі роки, вже без оновлень (practice-archive.yml).
+
 Запуск: python3 split_practice.py <edrsr.zip> <prev_dir> <out_dir> [--texts <папка кешу>] [--limit 4000]
 """
 import argparse
@@ -314,6 +316,7 @@ def main():
     ap.add_argument("--texts")
     ap.add_argument("--limit", type=int, default=4000)
     ap.add_argument("--cached-only", action="store_true", help="лише вже завантажені тексти (для перевірки)")
+    ap.add_argument("--stop", help="meta.json чинної бази: ті самі загальні слова в усіх річних базах")
     a = ap.parse_args()
 
     meta = load(a.prev, "meta.json", {})
@@ -333,9 +336,12 @@ def main():
         todo = [r for r in todo if os.path.exists(cache(r))]
     todo = todo[: a.limit]
     stop = set(meta.get("stop", []))
+    if a.stop and not n0:
+        with open(a.stop, encoding="utf-8") as f:
+            stop = set(json.load(f)["stop"])
     post = collections.defaultdict(list)  # слово -> [(номер, частота)]
     n, bad = n0, 0
-    with ThreadPoolExecutor(6) as net, ProcessPoolExecutor(int(os.environ.get("CPU_WORKERS", 4))) as cpu:
+    with ThreadPoolExecutor(int(os.environ.get("NET_WORKERS", 6))) as net, ProcessPoolExecutor(int(os.environ.get("CPU_WORKERS", 4))) as cpu:
         for s in range(0, len(todo), 400):
             part = todo[s : s + 400]
             raws = list(net.map(lambda r: fetch(r[6], cache(r)), part))
@@ -360,9 +366,10 @@ def main():
         if n < 1000:
             sys.exit(f"ERROR: замало документів ({n})")
         # надто часті слова не звужують пошук, а займають найбільше місця; статті кодексів лишаємо завжди
-        stop = {w for w, p in post.items() if len(p) > n * 0.6 and w.isalpha()}
+        if not a.stop:
+            stop = {w for w, p in post.items() if len(p) > n * 0.6 and w.isalpha()}
         for w in stop:
-            del post[w]
+            post.pop(w, None)
     by = collections.defaultdict(dict)
     for w, p in post.items():
         by[shard(w)][w] = p
