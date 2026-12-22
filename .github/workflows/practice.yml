@@ -1,0 +1,122 @@
+# Розміщується в публічному репозиторії даних як .github/workflows/practice.yml
+# Раз на добу, окремо від daily.yml, щоб збій тут не зупинив засідання й документи:
+#   urls     — адреси файлів рішень у відкритих даних: u/<блок>.bin (split_urls.py)
+#   practice — пошук за практикою Верховного Суду (split_practice.py): дописує лише нові постанови
+name: practice
+
+on:
+  schedule:
+    # три спроби: GitHub пропускає частину запусків за розкладом; повторний запуск за ту саму добу одразу завершується
+    - cron: '37 1,5,9 * * *'
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Скільки нових постанов обробити (перше наповнення — 30000)'
+        default: '4000'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: practice
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      urls: ${{ steps.c.outputs.urls }}
+      practice: ${{ steps.c.outputs.practice }}
+    steps:
+      - id: c
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: https://raw.githubusercontent.com/${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os, subprocess
+          now = datetime.datetime.now(datetime.timezone.utc)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              for b in ('urls', 'practice'):
+                  r = subprocess.run(['curl', '-fsS', '--retry', '2', '-m', '60', f"{os.environ['BASE']}/{b}/meta.json"], capture_output=True, text=True)
+                  try:
+                      age = (now - datetime.datetime.fromisoformat(json.loads(r.stdout)['generated'])).total_seconds() / 3600
+                  except Exception:
+                      age = 999
+                  run = age > 14 or os.environ['EVENT'] != 'schedule'
+                  print(b, f'{age:.0f} год', 'оновлюю' if run else 'пропускаю')
+                  f.write(f"{b}={'true' if run else 'false'}\n")
+          PY
+
+  urls:
+    needs: check
+    if: needs.check.outputs.urls == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Попередні адреси
+        run: |
+          REMOTE="https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}"
+          # «гілки немає» і «не вдалося завантажити» — різні речі: в другому разі далі не йдемо
+          if [ -n "$(git ls-remote --heads "$REMOTE" urls)" ]; then
+            git clone -q --depth 1 -b urls "$REMOTE" out
+          else
+            git init -q -b urls out && git -C out remote add origin "$REMOTE"
+          fi
+          echo "files: $(ls out/u 2>/dev/null | wc -l)"
+      - name: Нові адреси
+        run: |
+          python3 resolve.py edrsr | tr '\t' ' ' > archives.txt
+          # наявним адресам потрібен лише свіжий архів; перше наповнення — усі роки
+          if [ -d out/u ]; then tail -n 2 archives.txt > a.txt; else cp archives.txt a.txt; fi
+          cat a.txt; [ -s a.txt ]
+          while read y u; do curl -fsS --retry 3 -m 1800 -o "e$y.zip" "$u"; done < a.txt
+          R=$(python3 split_urls.py out e*.zip); echo "::notice::$R"
+      - name: Опублікувати
+        run: |
+          cd out
+          git config user.name "sudovi-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Адреси файлів рішень"
+          for i in 1 2 3; do git push -q origin urls && exit 0; sleep 30; done; exit 1
+
+  practice:
+    needs: check
+    if: needs.check.outputs.practice == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Попередній індекс
+        run: |
+          REMOTE="https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}"
+          if [ -n "$(git ls-remote --heads "$REMOTE" practice)" ]; then
+            git clone -q --depth 1 -b practice "$REMOTE" cur && rm -rf cur/.git
+          else
+            mkdir cur
+          fi
+      - name: Нові постанови
+        run: |
+          python3 resolve.py edrsr | tr '\t' ' ' > archives.txt
+          # на початку року ще публікують постанови минулого
+          N=1; [ "$(date +%-m)" -le 2 ] && N=2
+          tail -n "$N" archives.txt > a.txt; cat a.txt; [ -s a.txt ]
+          while read y u; do
+            curl -fsS --retry 3 -m 1800 -o e.zip "$u"
+            R=$(python3 split_practice.py e.zip cur next --limit "${{ inputs.limit || 4000 }}")
+            echo "::notice::$y: $R"
+            rm -rf cur e.zip; mv next cur
+          done < a.txt
+      - name: Опублікувати
+        run: |
+          cd cur
+          git init -q -b practice
+          git config user.name "sudovi-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Практика Верховного Суду"
+          REMOTE="https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}"
+          for i in 1 2 3; do git push -qf "$REMOTE" practice && exit 0; sleep 30; done; exit 1
