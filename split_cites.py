@@ -29,7 +29,7 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from split_practice import dump, fetch, load, rtf_text
 
 SHARDS = 512
-FILES = "http://od.reyestr.court.gov.ua/files/%s.rtf"
+FILES = "https://od.reyestr.court.gov.ua/files/%s.rtf"
 MONTHS = "січня лютого березня квітня травня червня липня серпня вересня жовтня листопада грудня".split()
 DATE = re.compile(r"(?<![\d.])(\d{1,2})(?:\.(\d{2})\.|\s+(" + "|".join(MONTHS) + r")\s+)(20\d{2})(?!\d)", re.I)
 CASE = re.compile(r"(?<![\d/.-])((?:\d{1,2}[а-яіїє]?-)?(?:[а-яіїє]{1,2}-)?\d{1,6}[а-яіїє]?(?:/\d{1,6})+)(?![\d/])", re.I)
@@ -119,7 +119,14 @@ def main():
             for (i, _), res in zip(got, cpu.map(read, [(x, by_id[i][0]) for i, x in got], chunksize=10)):
                 if res is not None:
                     raw[i] = res
-            bad += sum(i not in raw for i in part)
+            miss = sum(i not in raw for i in part)
+            bad += miss
+            # сервер не віддає тексти: краще зупинитися, ніж опублікувати порожнє (кілька нових рішень без тексту — норма)
+            if len(part) >= 100 and miss > len(part) / 2:
+                print(f"ERROR: не завантажилося {miss} із {len(part)} текстів", flush=True)
+                if len(raw) <= had + len(part):
+                    sys.exit(1)
+                break  # зроблене зберігаємо, решта — наступного разу
             if s % 8000 == 0:
                 print(f"{s + len(part)}/{len(todo)} bad {bad}", flush=True)
 
