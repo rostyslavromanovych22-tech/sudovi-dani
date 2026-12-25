@@ -1,0 +1,72 @@
+# Розміщується в публічному репозиторії даних як .github/workflows/practice-cites.yml
+# Хто на кого посилається в практиці Верховного Суду (split_cites.py) → гілка practice-cites.
+# Іде слідом за practice. Перше наповнення читає всі тексти бази (кілька годин), далі — лише нові рішення.
+name: practice-cites
+
+on:
+  schedule:
+    - cron: '52 3,7,11 * * *'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/practice-cites.yml', 'split_cites.py']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: practice-cites
+  cancel-in-progress: false
+
+jobs:
+  cites:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - name: Чи є нове
+        id: c
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: https://raw.githubusercontent.com/${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          def at(b):
+              r = subprocess.run(['curl', '-fsS', '--retry', '2', '-m', '60', f"{os.environ['BASE']}/{b}/meta.json"], capture_output=True, text=True)
+              try:
+                  return json.loads(r.stdout)['generated']
+              except Exception:
+                  return ''
+          new, old = at('practice'), at('practice-cites')
+          run = os.environ['EVENT'] != 'schedule' or new > old
+          print('практика', new, 'посилання', old, 'оновлюю' if run else 'пропускаю')
+          open(os.environ['GITHUB_OUTPUT'], 'a').write(f"run={'true' if run else 'false'}\n")
+          PY
+      - name: Бази практики й попередні посилання
+        if: steps.c.outputs.run == 'true'
+        run: |
+          REMOTE="https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}"
+          # лише картки постанов: самі слова (i/) тут не потрібні
+          get() { git clone -q --depth 1 --filter=blob:none --sparse -b "$1" "$REMOTE" "b/$2" && git -C "b/$2" sparse-checkout set m; }
+          get practice cur; ARGS="cur=b/cur"
+          for y in $(git ls-remote --heads "$REMOTE" 'practice-20*' | sed 's/.*practice-//' | sort -r); do get "practice-$y" "$y"; ARGS="$ARGS $y=b/$y"; done
+          echo "ARGS=$ARGS" >> "$GITHUB_ENV"
+          # «гілки немає» і «не вдалося завантажити» — різні речі: в другому разі далі не йдемо
+          if [ -n "$(git ls-remote --heads "$REMOTE" practice-cites)" ]; then git clone -q --depth 1 -b practice-cites "$REMOTE" prev; else mkdir prev; fi
+      - name: Посилання
+        if: steps.c.outputs.run == 'true'
+        run: |
+          python3 split_cites.py prev out $ARGS --minutes 290 | tee r.txt
+          echo "::notice::$(tail -n 1 r.txt)"
+      - name: Опублікувати
+        if: steps.c.outputs.run == 'true'
+        run: |
+          cd out
+          git init -q -b practice-cites
+          git config user.name "sudovi-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Посилання в практиці Верховного Суду"
+          REMOTE="https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}"
+          for i in 1 2 3; do git push -qf "$REMOTE" practice-cites && exit 0; sleep 30; done; exit 1
