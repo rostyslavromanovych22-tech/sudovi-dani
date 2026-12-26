@@ -23,8 +23,9 @@ jobs:
     timeout-minutes: 340
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
-        year: [2025, 2024, 2023]
+        year: [2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018]
     env:
       NET_WORKERS: 4 # разом три роки — 12 одночасних запитів до реєстру
       YEAR: ${{ matrix.year }}
@@ -43,6 +44,11 @@ jobs:
             2025) D=https://data.gov.ua/dataset/2a95ae17-ed46-42ae-ad66-dd9b7a727bb7/resource/9f19ad2b-000f-4176-b283-95e399ad8e5e/download/edrsr_data_2025.zip ;;
             2024) D=https://data.gov.ua/dataset/1a6b5c08-0879-4387-8878-ac0027494274/resource/d3427d17-3fe4-4675-9a09-5274cd3476dc/download/edrsr_data_2024.zip ;;
             2023) D=https://data.gov.ua/dataset/e0f2c66a-f773-442e-afcd-569be6a36c82/resource/eda19e26-6a9f-4ee7-bf9f-e8577a2f0814/download/edrsr_data_2023.zip ;;
+            2022) D=https://data.gov.ua/dataset/42c195b3-b915-4000-934a-7741825d1812/resource/57e98c05-4426-41a0-86e7-e04cfe8f6a8c/download/edrsr_data_2022.zip ;;
+            2021) D=https://data.gov.ua/dataset/bcffb3ae-8e4f-4443-8058-d525257ab69e/resource/d26fc705-6744-4c15-87cc-2ce472091101/download/edrsr_data_2021.zip ;;
+            2020) D=https://data.gov.ua/dataset/83f1292d-43c9-43b8-8f89-aa2f3d14fd3a/resource/d89cd4cf-4705-4700-ba00-69a249ed9894/download/edrsr_data_2020.zip ;;
+            2019) D=https://data.gov.ua/dataset/1c13f2f1-8bc4-41d4-81dc-ea4527fa73de/resource/c0985958-1fa9-435e-973b-a4863a8be027/download/edrsr_data_2019.zip ;;
+            2018) D=https://data.gov.ua/dataset/d2c2af31-cc4e-4a85-9f35-be4dba2354c2/resource/ed9575f6-8041-4581-8622-2fba792ee8ce/download/edrsr_data_2018.zip ;;
             *) echo "Немає адреси архіву за $YEAR"; exit 1 ;;
           esac
           curl -fsS --retry 3 -m 1800 -o e.zip "$D"

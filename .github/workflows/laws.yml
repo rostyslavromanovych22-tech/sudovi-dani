@@ -1,0 +1,48 @@
+# Розміщується в публічному репозиторії даних як .github/workflows/laws.yml
+# Конституція, кодекси й основні закони за статтями (split_laws.py) → гілка laws. Щодня вранці; без змін у текстах нічого не публікує.
+name: laws
+
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/laws.yml', 'split_laws.py']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: laws
+  cancel-in-progress: false
+
+jobs:
+  laws:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Зібрати
+        run: python3 split_laws.py raw out --fetch
+      - name: Опублікувати
+        env:
+          REMOTE: https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}
+        run: |
+          git clone -q --depth 1 -b laws "$REMOTE" old 2>/dev/null || mkdir old
+          # час створення змінюється щоразу, тож порівнюємо без нього
+          if [ -f old/laws.json ] && diff -rq -x .git -x laws.json old out > /dev/null && [ "$(sed 's/"generated":"[^"]*"//' old/laws.json)" = "$(sed 's/"generated":"[^"]*"//' out/laws.json)" ]; then echo "::notice::Змін немає"; exit 0; fi
+          # кількість статей не може різко впасти: краще вчорашня база, ніж неповна
+          python3 - <<'PY'
+          import json, os, sys
+          n = lambda p: len(json.load(open(p, encoding='utf-8')))
+          if os.path.exists('old/a.json') and n('out/a.json') < 0.97 * n('old/a.json'):
+              sys.exit('ERROR: статей стало помітно менше')
+          PY
+          cd out
+          git init -q -b laws
+          git config user.name "sudovi-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Законодавство: чинні редакції"
+          for i in 1 2 3; do git push -qf "$REMOTE" laws && exit 0; sleep 30; done; exit 1
