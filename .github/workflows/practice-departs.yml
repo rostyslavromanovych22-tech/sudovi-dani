@@ -1,0 +1,72 @@
+# Розміщується в публічному репозиторії даних як .github/workflows/practice-departs.yml
+# Від яких своїх висновків Верховний Суд відступив (split_departs.py) → гілка practice-departs.
+# Іде слідом за practice і бере всі гілки practice-20*. Перше наповнення читає близько 40 тисяч текстів (до двох годин), далі — лише нові рішення.
+name: practice-departs
+
+on:
+  schedule:
+    - cron: '22 4,8,12 * * *'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/practice-departs.yml', 'split_departs.py']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: practice-departs
+  cancel-in-progress: false
+
+jobs:
+  departs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      - name: Чи є нове
+        id: c
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: https://raw.githubusercontent.com/${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+          def at(b):
+              r = subprocess.run(['curl', '-fsS', '--retry', '2', '-m', '60', f"{os.environ['BASE']}/{b}/meta.json"], capture_output=True, text=True)
+              try:
+                  return json.loads(r.stdout)['generated']
+              except Exception:
+                  return ''
+          new, old = at('practice'), at('practice-departs')
+          run = os.environ['EVENT'] != 'schedule' or new > old
+          print('практика', new, 'відступи', old, 'оновлюю' if run else 'пропускаю')
+          open(os.environ['GITHUB_OUTPUT'], 'a').write(f"run={'true' if run else 'false'}\n")
+          PY
+      - name: Бази практики й попередні відступи
+        if: steps.c.outputs.run == 'true'
+        run: |
+          REMOTE="https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}"
+          # картки постанов і лише ті файли індексу, де є слово «відступ»
+          get() { git clone -q --depth 1 --filter=blob:none --sparse -b "$1" "$REMOTE" "b/$2" && (cd "b/$2" && FILES=$(python3 ../../split_departs.py --shards) && git sparse-checkout set --no-cone '/*.json' '/m/' $FILES); }
+          get practice cur; ARGS="cur=b/cur"
+          for y in $(git ls-remote --heads "$REMOTE" 'practice-20*' | sed 's/.*practice-//' | sort -r); do get "practice-$y" "$y"; ARGS="$ARGS $y=b/$y"; done
+          echo "ARGS=$ARGS" >> "$GITHUB_ENV"
+          # «гілки немає» і «не вдалося завантажити» — різні речі: в другому разі далі не йдемо
+          if [ -n "$(git ls-remote --heads "$REMOTE" practice-departs)" ]; then git clone -q --depth 1 -b practice-departs "$REMOTE" prev; else mkdir prev; fi
+      - name: Відступи
+        if: steps.c.outputs.run == 'true'
+        run: |
+          python3 split_departs.py prev out $ARGS --minutes 160 | tee r.txt
+          echo "::notice::$(tail -n 1 r.txt)"
+      - name: Опублікувати
+        if: steps.c.outputs.run == 'true'
+        run: |
+          cd out
+          git init -q -b practice-departs
+          git config user.name "sudovi-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Відступи від висновків Верховного Суду"
+          REMOTE="https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}"
+          for i in 1 2 3; do git push -qf "$REMOTE" practice-departs && exit 0; sleep 30; done; exit 1

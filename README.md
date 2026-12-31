@@ -16,6 +16,7 @@
 - Гілка `urls`: `u/<doc_id ÷ 2000>.bin` — адреси файлів рішень у відкритих даних (`https://od.reyestr.court.gov.ua/files/<тека>/<хеш>.rtf`), записи по 17 байтів; `split_urls.py`.
 - Гілка `practice`: пошук за рішеннями Верховного Суду: `i/` — слова, `m/` — картки рішень, `docs.json`, `meta.json`; `split_practice.py`. Обидві гілки оновлює щодоби `.github/workflows/practice.yml`. Гілки `practice-<рік>` — такі самі бази за минулі роки, без оновлень (`practice-archive.yml`).
 - Гілка `practice-cites`: хто на кого посилається в рішеннях Верховного Суду: `n/` — лічильники, `r/` — переліки, `raw/` — усі знайдені пари «номер|дата»; `split_cites.py`, `.github/workflows/practice-cites.yml`.
+- Гілка `practice-departs`: від яких своїх висновків Верховний Суд відступив, із реченням, де про це сказано: `d.json`, `told.json`, `seen.json`; `split_departs.py`, `.github/workflows/practice-departs.yml`.
 - Оновлення: щодня о 07:20 і 16:20 за Києвом (`.github/workflows/daily.yml`).
 
 Джерела даних: Державна судова адміністрація України; Міністерство юстиції України (реєстр боржників). Дані використано без змін змісту, лише перепаковано.
