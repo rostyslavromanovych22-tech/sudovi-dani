@@ -105,8 +105,9 @@ jobs:
         run: |
           python3 resolve.py edrsr | tr '\t' ' ' > archives.txt
           # на початку року ще публікують постанови минулого
-          N=1; [ "$(date +%-m)" -le 2 ] && N=2
-          tail -n "$N" archives.txt > a.txt; cat a.txt; [ -s a.txt ]
+          # рік рахуємо за календарем: 1 січня архіву нового року ще немає, і «два останні» — це вже позаминулий, який є в practice-20*
+          Y=$(date +%Y); [ "$(date +%-m)" -le 2 ] && Y=$((Y - 1))
+          awk -v y="$Y" '$1 >= y' archives.txt > a.txt; cat a.txt; [ -s a.txt ]
           while read y u; do
             curl -fsS --retry 3 -m 1800 -o e.zip "$u"
             R=$(python3 split_practice.py e.zip cur next --limit "${{ inputs.limit || 4000 }}")
