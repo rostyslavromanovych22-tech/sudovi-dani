@@ -32,7 +32,7 @@ CHUNK = 40
 ISO = lambda n: datetime.date(n // 10000, n // 100 % 100, n % 100)
 
 
-def fetch(raw, key, today, known=()):
+def fetch(raw, key, today, known=(), stop=float("inf")):
     """Від сьогоднішньої редакції назад: до вже відомої (known) або до початку. Перерване завантаження продовжується з найстаршої наявної"""
     nreg, folder = LAWS[key][0][0], os.path.join(raw, key)
     os.makedirs(folder, exist_ok=True)
@@ -49,6 +49,8 @@ def fetch(raw, key, today, known=()):
                     break
             if code == "404":
                 break
+            if time.time() + wait > stop:
+                return False  # час вийшов: решта — наступного разу
             time.sleep(wait)
         else:
             return False
@@ -115,12 +117,18 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--fetch", action="store_true")
     ap.add_argument("--prev", default="", help="попередня база: завантажуємо й додаємо лише новіші редакції")
+    ap.add_argument("--minutes", type=float, default=0, help="межа часу на завантаження; 0 — без межі")
     ap.add_argument("--only", default=",".join(SINCE))
     a = ap.parse_args()
     eds, before = {}, load(a.prev, "eds.json", {}) if a.prev else {}
-    for key in a.only.split(","):
+    keys, stop = a.only.split(","), float("inf")
+    if a.minutes:
+        stop = time.time() + a.minutes * 60
+        first = datetime.date.today().toordinal() % len(keys)  # щодня починаємо з іншого закону, щоб час не забирав той самий
+        keys = keys[first:] + keys[:first]
+    for key in keys:
         known, folder = before.get(key, []), os.path.join(a.raw, key)
-        ok = not a.fetch or fetch(a.raw, key, datetime.date.today(), known)
+        ok = not a.fetch or fetch(a.raw, key, datetime.date.today(), known, stop)
         if not ok and not known:
             sys.exit(f"ERROR: {key}: Рада не віддала редакцій, а попередньої бази немає")
         dates = sorted(int(x[:8]) for x in os.listdir(folder)) if ok and os.path.isdir(folder) else []
@@ -143,7 +151,7 @@ def main():
             dump(os.path.join(a.out, key, f"{p // CHUNK}.json"), texts[p : p + CHUNK])
         eds[key] = dates = known + [max(d, SINCE[key]) for d in dates]
         print(f"{key}: редакцій {len(dates)} з {dates[0]}, статей {len(index)}, змінювалися {sum(len(x) > 1 for x in index.values())}, текстів {len(texts)}", flush=True)
-    dump(os.path.join(a.out, "eds.json"), eds)
+    dump(os.path.join(a.out, "eds.json"), {k: eds[k] for k in SINCE if k in eds})
 
 
 if __name__ == "__main__":

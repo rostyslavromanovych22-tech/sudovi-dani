@@ -62,7 +62,7 @@ jobs:
         run: |
           if [ -z "$(git ls-remote --heads "$REMOTE" laws-editions)" ]; then echo "гілки laws-editions немає"; exit 0; fi
           git clone -q --depth 1 -b laws-editions "$REMOTE" eds
-          python3 split_editions.py raweds edsout --fetch --prev eds
+          python3 split_editions.py raweds edsout --fetch --minutes 12 --prev eds
           if diff -rq --exclude=.git eds edsout; then exit 0; fi
           # минуле незмінне: редакцій і статей не може поменшати
           python3 - <<'PY'
