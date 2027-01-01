@@ -2,6 +2,8 @@
 # Конституція, кодекси й основні закони за статтями (split_laws.py) → гілка laws. Щодня вранці.
 # Сервер Ради пускає GitHub через раз: закони, які не завантажилися, лишаються з попередньої бази. Запуск вважаємо невдалим, лише коли
 # якийсь закон не вдається перевірити понад 7 днів.
+# Там само дописуємо нові редакції ЦК, ЦПК, ГПК, КАС і закону про виконавче провадження (split_editions.py) → гілка laws-editions.
+# Перше наповнення зроблено вдома: сотні редакцій сервер Ради GitHub не віддасть.
 name: laws
 
 on:
@@ -9,7 +11,7 @@ on:
     - cron: '17 2 * * *'
   push:
     branches: [main]
-    paths: ['.github/workflows/laws.yml', 'split_laws.py']
+    paths: ['.github/workflows/laws.yml', 'split_laws.py', 'split_editions.py']
   workflow_dispatch:
 
 permissions:
@@ -53,6 +55,29 @@ jobs:
           git add -A
           git commit -qm "Законодавство: чинні редакції"
           for i in 1 2 3; do git push -qf "$REMOTE" laws && exit 0; sleep 30; done; exit 1
+      - name: Минулі редакції
+        env:
+          REMOTE: https://github.com/${{ github.repository }}
+          PUSH: https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}
+        run: |
+          if [ -z "$(git ls-remote --heads "$REMOTE" laws-editions)" ]; then echo "гілки laws-editions немає"; exit 0; fi
+          git clone -q --depth 1 -b laws-editions "$REMOTE" eds
+          python3 split_editions.py raweds edsout --fetch --prev eds
+          if diff -rq --exclude=.git eds edsout; then exit 0; fi
+          # минуле незмінне: редакцій і статей не може поменшати
+          python3 - <<'PY'
+          import json, sys
+          a, b = (json.load(open(p + '/eds.json', encoding='utf-8')) for p in ('eds', 'edsout'))
+          if any(b.get(k, [])[:len(v)] != v for k, v in a.items()):
+              sys.exit('ERROR: попередні редакції змінилися')
+          PY
+          cd edsout
+          git init -q -b laws-editions
+          git config user.name "sudovi-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Законодавство: минулі редакції"
+          for i in 1 2 3; do git push -qf "$PUSH" laws-editions && exit 0; sleep 30; done; exit 1
       - name: Чи не застаріла база
         run: |
           python3 - <<'PY'
