@@ -1,5 +1,7 @@
 # Розміщується в публічному репозиторії даних як .github/workflows/laws.yml
-# Конституція, кодекси й основні закони за статтями (split_laws.py) → гілка laws. Щодня вранці; без змін у текстах нічого не публікує.
+# Конституція, кодекси й основні закони за статтями (split_laws.py) → гілка laws. Щодня вранці.
+# Сервер Ради пускає GitHub через раз: закони, які не завантажилися, лишаються з попередньої бази. Запуск вважаємо невдалим, лише коли
+# якийсь закон не вдається перевірити понад 7 днів.
 name: laws
 
 on:
@@ -24,14 +26,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Зібрати
-        run: python3 split_laws.py raw out --fetch
+        env:
+          REMOTE: https://github.com/${{ github.repository }}
+        run: |
+          # «гілки немає» і «не вдалося завантажити» — різні речі: в другому разі далі не йдемо
+          if [ -n "$(git ls-remote --heads "$REMOTE" laws)" ]; then git clone -q --depth 1 -b laws "$REMOTE" old; else mkdir old; fi
+          set -o pipefail
+          python3 split_laws.py raw out --fetch --prev old | tee r.txt
+          echo "::notice::$(tail -n 2 r.txt | paste -sd ' ')"
       - name: Опублікувати
         env:
           REMOTE: https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}
         run: |
-          git clone -q --depth 1 -b laws "$REMOTE" old 2>/dev/null || mkdir old
-          # час створення змінюється щоразу, тож порівнюємо без нього
-          if [ -f old/laws.json ] && diff -rq -x .git -x laws.json old out > /dev/null && [ "$(sed 's/"generated":"[^"]*"//' old/laws.json)" = "$(sed 's/"generated":"[^"]*"//' out/laws.json)" ]; then echo "::notice::Змін немає"; exit 0; fi
+          [ -f out/laws.json ] || exit 0
           # кількість статей не може різко впасти: краще вчорашня база, ніж неповна
           python3 - <<'PY'
           import json, os, sys
@@ -46,3 +53,17 @@ jobs:
           git add -A
           git commit -qm "Законодавство: чинні редакції"
           for i in 1 2 3; do git push -qf "$REMOTE" laws && exit 0; sleep 30; done; exit 1
+      - name: Чи не застаріла база
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os, sys
+          p = next((x for x in ('out', 'old') if os.path.exists(x + '/laws.json')), None)
+          if not p:
+              sys.exit('ERROR: бази законів немає')
+          laws = json.load(open(p + '/laws.json', encoding='utf-8'))
+          seen = json.load(open(p + '/checked.json', encoding='utf-8')) if os.path.exists(p + '/checked.json') else {'усі': laws['generated'][:10]}
+          line = (datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(days=7)).isoformat()
+          old = [k for k, d in seen.items() if d < line]
+          if old:
+              sys.exit('ERROR: понад 7 днів не вдається перевірити: ' + ', '.join(old))
+          PY

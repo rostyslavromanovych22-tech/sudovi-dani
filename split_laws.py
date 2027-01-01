@@ -10,9 +10,13 @@
   a.json         [[індекс закону, номер статті ('' — розділ без статей), назва, слів], ...] — порядковий номер рядка = номер у пошуку
   t/<ключ>.json  {first, heads: [[рівень, текст]], h: [[індекси заголовків], ...], a: [якір у тексті Ради, ...], off: [виключені]} — за номером статті в законі
   t/<ключ>/<номер // 10>.json  [[[абзаци], [примітки про зміни]], ...]
+  checked.json   {ключ: дата, коли Рада востаннє віддала цей закон}
   i/<шард>.json  {слово: [дельта * 4 + частота 0..3, ...]} — ті самі правила слів, що й у практиці (split_practice.py, src/practice.ts)
 
-Запуск: python3 split_laws.py <raw_dir> <out_dir> [--fetch]
+Сервер Ради пускає GitHub через раз. Закон, який не завантажився, беремо з попередньої бази (--prev) без змін, а наступного разу
+починаємо з тих, що не оновлювалися найдовше.
+
+Запуск: python3 split_laws.py <raw_dir> <out_dir> [--fetch] [--prev <попередня база>]
 """
 import argparse
 import collections
@@ -25,7 +29,7 @@ import sys
 import time
 import urllib.parse
 
-from split_practice import dump, norm, stem, WORD_RE
+from split_practice import dump, load, norm, stem, WORD_RE
 
 SHARDS = 256
 PAGE = 10
@@ -90,9 +94,12 @@ def nreg_file(raw, nreg):
     return os.path.join(raw, re.sub(r"[^\w-]", "_", nreg) + ".htm")
 
 
-def fetch(raw):
+def fetch(raw, order, minutes=35):
+    """Завантажує закони по черзі. Після двох відмов поспіль зупиняється: сервер нас зараз не пускає"""
     os.makedirs(raw, exist_ok=True)
-    for ids, _, title in LAWS.values():
+    stop, missed = time.time() + minutes * 60, 0
+    for key in order:
+        ids, _, title = LAWS[key]
         for nreg in ids:
             path = nreg_file(raw, nreg)
             if os.path.exists(path):
@@ -102,11 +109,34 @@ def fetch(raw):
                 code = subprocess.run(["curl", "-sL", "-m", "90", "-A", "OpenData", "-o", path + ".t", "-w", "%{http_code}", url], capture_output=True, text=True).stdout
                 if code == "200" and b"id=article" in open(path + ".t", "rb").read():
                     os.replace(path + ".t", path)
+                    missed = 0
                     time.sleep(8)
                     break
+                if time.time() + wait > stop:
+                    print("Час вийшов, решта — наступного разу", flush=True)
+                    return
                 time.sleep(wait)
             else:
-                sys.exit(f"ERROR: не завантажилося: {title} ({nreg}), відповідь {code}")
+                print(f"УВАГА: не завантажилося: {title} ({nreg}), відповідь {code}", flush=True)
+                missed += 1
+                if missed == 2:
+                    return
+                break
+
+
+def restore(prev, key):
+    """Закон із попередньої бази в тому самому вигляді, що його дає parse"""
+    index, rows, t = load(prev, "laws.json", {}), load(prev, "a.json", []), load(prev, f"t/{key}.json", None)
+    at = next((i for i, x in enumerate(index.get("laws", [])) if x["k"] == key), None)
+    if at is None or t is None:
+        return None, None
+    own = [r for r in rows if r[0] == at]
+    body = [x for p in range(0, len(own), PAGE) for x in load(prev, f"t/{key}/{p // PAGE}.json", [])]
+    if not len(own) == len(body) == len(t["h"]) == len(t["a"]):
+        sys.exit(f"ERROR: попередня база пошкоджена: {key}")
+    off = set(t["off"])
+    arts = [{"n": r[1], "t": r[2], "h": h, "a": a, "x": x, "c": c, **({"off": 1} if i in off else {})} for i, (r, (x, c), h, a) in enumerate(zip(own, body, t["h"], t["a"]))]
+    return index["laws"][at], {"first": t["first"], "heads": t["heads"], "arts": arts}
 
 
 def clean(s):
@@ -241,24 +271,39 @@ def main():
     ap.add_argument("raw")
     ap.add_argument("out")
     ap.add_argument("--fetch", action="store_true")
+    ap.add_argument("--prev", default="", help="попередня база: звідти беремо закони, які не завантажилися")
     a = ap.parse_args()
+    today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    since = load(a.prev, "laws.json", {}).get("generated", "")[:10] if a.prev else ""
+    checked = {k: since for k in LAWS} | (load(a.prev, "checked.json", {}) if a.prev else {})
     if a.fetch:
-        fetch(a.raw)
+        fetch(a.raw, sorted(LAWS, key=lambda k: checked[k]))
+    fresh = [k for k, v in LAWS.items() if all(os.path.exists(nreg_file(a.raw, x)) for x in v[0])]
+    if a.fetch and not fresh:
+        print("Рада не віддала жодного закону: лишається попередня база")
+        return
     laws, rows, post = [], [], collections.defaultdict(list)
     for key, (ids, short, title) in LAWS.items():
-        pages = [open(nreg_file(a.raw, x), encoding="utf-8").read() for x in ids]
-        if any(re.search(r"<title>[^<]*редакції до", p) for p in pages):
-            sys.exit(f"ERROR: {title}: це архів старих редакцій, а не чинний текст")
-        real_title = html.unescape(re.search(r"<title>([^<]*)", pages[0])[1]).strip()
-        if not re.sub(r"\W", "", real_title.lower()).startswith(re.sub(r"\W", "", title.lower())):
-            print(f"УВАГА: {key}: у Раді «{real_title}», у нас «{title}»")
-        d = parse(key, pages)
-        real = [x for x in d["arts"] if x["n"] and "off" not in x]
-        if len(real) < 10:
-            sys.exit(f"ERROR: {title}: знайдено лише {len(real)} статей")
-        dates = [re.search(r"Редакція станом на (\d\d)\.(\d\d)\.(\d{4})", p) or re.search(r'name="Dates" content="(\d\d)\.(\d\d)\.(\d{4})', p) for p in pages]
-        stan = [re.search(r'name="Stan" content="([^"]*)', p)[1] for p in pages]
-        laws.append({"k": key, "id": ids[0], "s": short, "t": title, "d": max(int(m[3] + m[2] + m[1]) for m in dates), "on": int(all(s.startswith("Чинн") for s in stan)), "n": len(real)})
+        if key in fresh:
+            pages = [open(nreg_file(a.raw, x), encoding="utf-8").read() for x in ids]
+            if any(re.search(r"<title>[^<]*редакції до", p) for p in pages):
+                sys.exit(f"ERROR: {title}: це архів старих редакцій, а не чинний текст")
+            real_title = html.unescape(re.search(r"<title>([^<]*)", pages[0])[1]).strip()
+            if not re.sub(r"\W", "", real_title.lower()).startswith(re.sub(r"\W", "", title.lower())):
+                print(f"УВАГА: {key}: у Раді «{real_title}», у нас «{title}»")
+            d = parse(key, pages)
+            real = [x for x in d["arts"] if x["n"] and "off" not in x]
+            if len(real) < 10:
+                sys.exit(f"ERROR: {title}: знайдено лише {len(real)} статей")
+            dates = [re.search(r"Редакція станом на (\d\d)\.(\d\d)\.(\d{4})", p) or re.search(r'name="Dates" content="(\d\d)\.(\d\d)\.(\d{4})', p) for p in pages]
+            stan = [re.search(r'name="Stan" content="([^"]*)', p)[1] for p in pages]
+            law = {"k": key, "id": ids[0], "s": short, "t": title, "d": max(int(m[3] + m[2] + m[1]) for m in dates), "on": int(all(s.startswith("Чинн") for s in stan)), "n": len(real)}
+            checked[key] = today
+        else:
+            law, d = restore(a.prev, key) if a.prev else (None, None)
+            if not law:
+                sys.exit(f"ERROR: {title}: не завантажилося, а в попередній базі цього закону немає")
+        laws.append(law)
         for x in d["arts"]:
             i = len(rows)
             ws = words(" ".join([x["t"], *x["x"]]))
@@ -284,7 +329,9 @@ def main():
     for s in range(SHARDS):
         dump(os.path.join(a.out, "i", f"{s}.json"), dict(sorted(by[s].items())))
     dump(os.path.join(a.out, "a.json"), rows)
+    dump(os.path.join(a.out, "checked.json"), {k: checked[k] for k in LAWS})
     dump(os.path.join(a.out, "laws.json"), {"generated": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "shards": SHARDS, "page": PAGE, "stop": stop, "laws": laws})
+    print(f"свіжих {len(fresh)} із {len(LAWS)}, найдавніша перевірка {min(checked[k] for k in LAWS)}")
     print(f"laws {len(laws)} articles {sum(x['n'] for x in laws)} rows {len(rows)} words {len(post)} stop {len(stop)}")
 
 
