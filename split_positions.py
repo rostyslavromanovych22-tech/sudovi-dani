@@ -41,6 +41,9 @@ REJECT = re.compile(r"помилков|хибн|безпідставн|необ�
 OPINION = re.compile(r"(?:цей|такий|цим|таким|такі|ці|наведен\S+|зазначен\S+|вказан\S+) (?:\S+ )?(?:виснов|підх|позиц|твердж|довод|тлумач)|(?:виснов|підх|позиці|твердж|довод|тлумач)\S* (?:\S+ )?є ", re.I)
 # уривок міркувань, пункт чужого договору або оцінка рішень нижчих судів у конкретній справі
 SCRAP = re.compile(r"^\W*(?:по-(?:перше|друге|третє|четверте)|за певних умов могл|висновок щодо|належн\S+ чином)|(?:пункт\S*|п\.) \d+\.\d+\S* (?:\S+ )?договор|рішен\S+ суд\S* (?:перш|апел|попер)|суд\S* не (?:зверну|врахува|урахува|дослід|перевіри)|суди:? (?:\S+ )?(?:дійшли|не ?врахув|не ?урахув)|^\W*(?:задовольняючи|відмовляючи|скасовуючи|залишаючи) ", re.I)
+# люди, дати й події конкретної справи або уривок без початку: такого не беремо, скільки б разів це не наводили
+PERSON = re.compile(r"(?<![А-ЯІЇЄҐа-яіїєґ])[А-ЯІЇЄҐ]\. ?(?:[А-ЯІЇЄҐ]\.|[А-ЯІЇЄҐ][а-яіїєґ']{3,})|[А-ЯІЇЄҐ][а-яіїєґ']{3,} [А-ЯІЇЄҐ]\. ?[А-ЯІЇЄҐ]\.")
+EPISODE = re.compile(r"\b(?:січні|лютому|березні|квітні|травні|червні|липні|серпні|вересні|жовтні|листопаді|грудні) (?:19|20)\d\d|^\W*(?:усе це|все це|предмет іпотеки \()|(?:позивач|відповідач|заявни[кц])\S* (?:\S+ ){0,3}?(?:дізна(?:в|ла|ли)с[яь] про|фактично наділя|зверну(?:вся|лася|лися)|прожива(?:в|ла|ли)|працюва(?:в|ла|ли)|заяви(?:в|ла|ло) вимогу)|є саме позивач", re.I)
 LEGAL = re.compile(r"\b(?:є|може|можуть|має|мають|повин\S+|не|слід|необхідно|підляга\S+|вважа\S+|полягає|означає|поклада\S+|обов.яз\S+|прав[оа]|встановл\S+|визнача\S+|здійсню\S+|застосову\S+|припиня\S+|виника\S+|належ\S+|можлив\S+|переб\S+|поширю\S+|вимага\S+|свідч\S+|зобов\S+|спрямован\S+|передбач\S+)\b", re.I)
 
 
@@ -78,6 +81,7 @@ def paragraphs(text: str) -> list[str]:
 
 def tidy(s: str) -> str:
     """Сама теза: без номера пункту, вступу «Велика Палата зазначила, що», дужок із посиланнями й обірваних лапок"""
+    s = re.sub(r"^[«\"\s]*(?:<(?:…|\.\.\.)>|\((?:…|\.\.\.)\)|…|\.\.\.)\s*", "", s)
     s = re.sub(r"^\W*(?:\d{1,3}(?:\.\d{1,3})*\.?\)?\s+|\d{1,3}(?:\.\d{1,3})*\.(?=[А-ЯІЇЄҐ]))", "", s)
     s = INTRO.sub("", s, 1)
     s = LINK.sub("", s, 1)
@@ -96,7 +100,7 @@ def tidy(s: str) -> str:
 
 def usable(s: str) -> bool:
     return (
-        70 <= len(s) <= 900 and not CASE.search(s) and not FACTS.search(s) and not PARTY.search(s) and not VAGUE.match(s) and not LISTING.match(s) and not TORN.search(s) and not (REJECT.search(s) and OPINION.search(s)) and not DANGLING.search(s) and not LOCAL.search(s) and not SCRAP.search(s)
+        70 <= len(s) <= 900 and not CASE.search(s) and not FACTS.search(s) and not PARTY.search(s) and not VAGUE.match(s) and not LISTING.match(s) and not TORN.search(s) and not (REJECT.search(s) and OPINION.search(s)) and not DANGLING.search(s) and not LOCAL.search(s) and not SCRAP.search(s) and not PERSON.search(s) and not EPISODE.search(s)
         and bool(LEGAL.search(s)) and s.count("(") == s.count(")") and not s.rstrip(".").endswith((":", " та", " і", " що", " в", " у")) and not re.match(r"^[^а-яіїєґ]*$", s)
     )  # fmt: skip
 
@@ -168,8 +172,8 @@ class Source:
         return max(best, len(g & self.all) / len(g) * 0.95), own or best < 0.6
 
 
-def choose(src: Source, found: list[tuple[int, str, str, bool]], limit: int = 3) -> list[tuple[str, int, int, int]]:
-    """found: (id рішення, справа, теза, чи Велика Палата). Однакові тези — разом; теза має бути в самій постанові: [(теза, id, у скількох справах, 1 — дослівно)]"""
+def choose(src: Source, found: list[tuple[int, str, str, bool]], limit: int = 3, strict: bool = False) -> list[tuple[str, int, int, int]]:
+    """found: (id рішення, справа, теза, чи Велика Палата). Однакові тези — разом; теза має бути в самій постанові: [(теза, id, у скількох справах, 1 — дослівно)]; strict — теза або дослівна, або щонайменше з двох справ"""
     groups: list[list[dict]] = []
     for i, case, t, grand in found:
         t = tidy(t)
@@ -189,7 +193,10 @@ def choose(src: Source, found: list[tuple[int, str, str, bool]], limit: int = 3)
             out.append((cases * (0.5 + rep["src"]) + rep["grand"], rep["t"], rep["id"], cases, int(rep["exact"])))
     out.sort(key=lambda r: (-r[0], r[1]))
     picked: list[tuple] = []
-    for r in out:  # майже однакові тези могли потрапити в різні групи
+    for r in out:
+        if strict and r[3] < 2 and not r[4]:  # наводить одне рішення й не дослівно
+            continue
+        # майже однакові тези могли потрапити в різні групи
         g = grams(r[1])
         if all(len(g & grams(x[1])) < 0.5 * min(len(g), len(grams(x[1]))) for x in picked):
             picked.append(r)

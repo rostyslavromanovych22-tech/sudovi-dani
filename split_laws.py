@@ -304,6 +304,10 @@ def words(text):
     return [stem(w) for w in WORD_RE.findall(norm(text)) if (len(w) <= 4 if w[0].isdigit() else len(w) >= 3)]
 
 
+def articles(d):
+    return [x for x in d["arts"] if x["n"] and "off" not in x]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("raw")
@@ -317,6 +321,18 @@ def main():
     if a.fetch:
         fetch(a.raw, sorted(LAWS, key=lambda k: checked[k]))
     fresh = [k for k, v in LAWS.items() if all(os.path.exists(nreg_file(a.raw, x)) for x in v[0])]
+    # сервер Ради буває віддає сторінку без тексту: такий закон беремо з попередньої бази, а не зупиняємо оновлення решти
+    parsed = {}
+    for key in fresh:
+        try:
+            parsed[key] = parse(key, [open(nreg_file(a.raw, x), encoding="utf-8").read() for x in LAWS[key][0]])
+        except (ValueError, IndexError, TypeError) as e:
+            print(f"УВАГА: {LAWS[key][2]}: сторінку не розібрано ({e})")
+            continue
+        if len(articles(parsed[key])) < 5:
+            print(f"УВАГА: {LAWS[key][2]}: знайдено лише {len(articles(parsed[key]))} статей")
+            del parsed[key]
+    fresh = [k for k in fresh if k in parsed]
     if a.fetch and not fresh:
         print("Рада не віддала жодного закону: лишається попередня база")
         return
@@ -329,10 +345,8 @@ def main():
             real_title = html.unescape(re.search(r"<title>([^<]*)", pages[0])[1]).strip()
             if not re.sub(r"\W", "", real_title.lower()).startswith(re.sub(r"\W", "", title.lower())):
                 print(f"УВАГА: {key}: у Раді «{real_title}», у нас «{title}»")
-            d = parse(key, pages)
-            real = [x for x in d["arts"] if x["n"] and "off" not in x]
-            if len(real) < 5:
-                sys.exit(f"ERROR: {title}: знайдено лише {len(real)} статей")
+            d = parsed[key]
+            real = articles(d)
             dates = [re.search(r"Редакція станом на (\d\d)\.(\d\d)\.(\d{4})", p) or re.search(r'name="Dates" content="(\d\d)\.(\d\d)\.(\d{4})', p) for p in pages]
             stan = [re.search(r'name="Stan" content="([^"]*)', p)[1] for p in pages]
             law = {"k": key, "id": ids[0], "s": short, "t": title, "d": max(int(m[3] + m[2] + m[1]) for m in dates), "on": int(all(s.startswith(("Чинн", "Дію відновлено")) for s in stan)), "n": len(real)}
